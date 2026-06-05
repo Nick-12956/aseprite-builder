@@ -11,10 +11,21 @@ on:
 jobs:
   build-linux:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
     steps:
+      - name: Validate Version Input
+        env:
+          ASE_VERSION: ${{ github.event.inputs.aseprite_version }}
+        run: |
+          if [[ ! "$ASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+[a-zA-Z0-9._-]*$ ]]; then
+            echo "::error::Invalid version format: '$ASE_VERSION'. Expected vX.Y.Z"
+            exit 1
+          fi
+
       - name: Checkout Aseprite
         uses: actions/checkout@v4
         with:
@@ -49,8 +60,10 @@ jobs:
           ninja aseprite
 
       - name: Build .deb Package
+        env:
+          ASE_VERSION: ${{ github.event.inputs.aseprite_version }}
         run: |
-          VERSION=${{ github.event.inputs.aseprite_version }}
+          VERSION="$ASE_VERSION"
           VERSION_CLEAN=${VERSION#v}
           
           mkdir -p aseprite_deb/opt/aseprite
@@ -75,8 +88,10 @@ jobs:
           dpkg-deb --build aseprite_deb aseprite-${VERSION}-linux.deb
 
       - name: Build Portable Archive (.tar.gz)
+        env:
+          ASE_VERSION: ${{ github.event.inputs.aseprite_version }}
         run: |
-          VERSION=${{ github.event.inputs.aseprite_version }}
+          VERSION="$ASE_VERSION"
           cd build/bin
           tar -czvf ../../aseprite-${VERSION}-linux-portable.tar.gz ./*
           cd ../../

@@ -31,7 +31,7 @@ jobs:
       - name: Download & Extract Source
         shell: powershell
         run: |
-          Invoke-WebRequest -Uri ${{ env.DOWNLOAD_URL }} -OutFile "aseprite_src.zip"
+          Invoke-WebRequest -Uri "$env:DOWNLOAD_URL" -OutFile "aseprite_src.zip"
           7z x "aseprite_src.zip" -o"temp_ext" -y
           $rootFile = Get-ChildItem -Path "temp_ext" -Filter "CMakeLists.txt" -Recurse | Select-Object -First 1
           mkdir aseprite -Force
@@ -86,7 +86,7 @@ jobs:
           $iss = @"
           [Setup]
           AppName=Aseprite
-          AppVersion=${{ env.ASE_VER }}
+          AppVersion=$env:ASE_VER
           DefaultDirName={autopf}\Aseprite
           DefaultGroupName=Aseprite
           OutputBaseFilename=aseprite-setup
