@@ -29,12 +29,22 @@ jobs:
 
       - name: Download Skia (Linux)
         run: |
+          set -euo pipefail
           # Using the stable m124-08a5439a6b release
-          wget https://github.com/aseprite/skia/releases/download/m124-08a5439a6b/Skia-Linux-Release-x64-libstdc++.zip
-          unzip Skia-Linux-Release-x64-libstdc++.zip -d skia
+          wget --tries=3 --timeout=60 -q https://github.com/aseprite/skia/releases/download/m124-08a5439a6b/Skia-Linux-Release-x64-libstdc++.zip
+          if [ ! -f "Skia-Linux-Release-x64-libstdc++.zip" ]; then
+            echo "::error::Failed to download Skia archive."
+            exit 1
+          fi
+          unzip -q Skia-Linux-Release-x64-libstdc++.zip -d skia
+          if [ ! -d "skia" ]; then
+            echo "::error::Skia extraction failed."
+            exit 1
+          fi
 
       - name: Compile Aseprite
         run: |
+          set -euo pipefail
           export CC=clang
           export CXX=clang++
           cmake -S . -B build -G Ninja \
@@ -47,21 +57,35 @@ jobs:
             -DENABLE_TESTS=OFF
           cd build
           ninja aseprite
+          if [ ! -f "bin/aseprite" ]; then
+            echo "::error::Build completed but aseprite binary not found in bin/."
+            exit 1
+          fi
 
       - name: Build .deb Package
         run: |
+          set -euo pipefail
           VERSION=${{ github.event.inputs.aseprite_version }}
           VERSION_CLEAN=${VERSION#v}
-          
+
+          if [ ! -f "build/bin/aseprite" ]; then
+            echo "::error::Cannot package: build/bin/aseprite not found."
+            exit 1
+          fi
+          if [ ! -d "build/bin/data" ]; then
+            echo "::error::Cannot package: build/bin/data directory not found."
+            exit 1
+          fi
+
           mkdir -p aseprite_deb/opt/aseprite
           mkdir -p aseprite_deb/usr/bin
           mkdir -p aseprite_deb/DEBIAN
-          
+
           cp build/bin/aseprite aseprite_deb/opt/aseprite/
           cp -r build/bin/data aseprite_deb/opt/aseprite/
-          
+
           ln -s /opt/aseprite/aseprite aseprite_deb/usr/bin/aseprite
-          
+
           cat <<EOF > aseprite_deb/DEBIAN/control
           Package: aseprite
           Version: $VERSION_CLEAN
@@ -71,15 +95,28 @@ jobs:
           Maintainer: Aseprite Builder
           Description: Animated sprite editor & pixel art tool
           EOF
-          
+
           dpkg-deb --build aseprite_deb aseprite-${VERSION}-linux.deb
+          if [ ! -f "aseprite-${VERSION}-linux.deb" ]; then
+            echo "::error::dpkg-deb failed to create .deb package."
+            exit 1
+          fi
 
       - name: Build Portable Archive (.tar.gz)
         run: |
+          set -euo pipefail
           VERSION=${{ github.event.inputs.aseprite_version }}
+          if [ ! -d "build/bin" ]; then
+            echo "::error::Cannot create archive: build/bin directory not found."
+            exit 1
+          fi
           cd build/bin
           tar -czvf ../../aseprite-${VERSION}-linux-portable.tar.gz ./*
           cd ../../
+          if [ ! -f "aseprite-${VERSION}-linux-portable.tar.gz" ]; then
+            echo "::error::Failed to create portable archive."
+            exit 1
+          fi
 
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@v4
