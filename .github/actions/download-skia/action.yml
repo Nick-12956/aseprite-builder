@@ -1,0 +1,25 @@
+name: Download Skia
+description: Downloads and extracts the Skia library for the target platform.
+
+inputs:
+  platform:
+    description: 'Target platform: windows or linux'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Download & Extract Skia (Windows)
+      if: inputs.platform == 'windows'
+      shell: powershell
+      run: |
+        Invoke-WebRequest -Uri "https://github.com/aseprite/skia/releases/latest/download/Skia-Windows-Release-x64.zip" -OutFile "skia.zip"
+        mkdir skia -Force
+        7z x "skia.zip" -o"skia" -y
+
+    - name: Download & Extract Skia (Linux)
+      if: inputs.platform == 'linux'
+      shell: bash
+      run: |
+        wget https://github.com/aseprite/skia/releases/download/m124-08a5439a6b/Skia-Linux-Release-x64-libstdc++.zip
+        unzip Skia-Linux-Release-x64-libstdc++.zip -d skia

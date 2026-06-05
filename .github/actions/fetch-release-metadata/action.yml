@@ -1,0 +1,30 @@
+name: Fetch Aseprite Release Metadata
+description: Fetches the latest Aseprite release info from GitHub and outputs the source download URL and version tag.
+
+inputs:
+  github_token:
+    description: 'GitHub token for API authentication'
+    required: true
+
+outputs:
+  download_url:
+    description: 'Browser download URL for the Source.zip asset'
+    value: ${{ steps.fetch.outputs.download_url }}
+  version:
+    description: 'Release tag name (e.g. v1.3.17)'
+    value: ${{ steps.fetch.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch Latest Release Metadata
+      id: fetch
+      shell: powershell
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+      run: |
+        $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+        $resp = (Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri https://api.github.com/repos/aseprite/aseprite/releases/latest).Content | ConvertFrom-Json
+        $asset = $resp.assets | Where-Object { $_.name -like "*Source.zip" } | Select-Object -First 1
+        echo "download_url=$($asset.browser_download_url)" >> $env:GITHUB_OUTPUT
+        echo "version=$($resp.tag_name)" >> $env:GITHUB_OUTPUT

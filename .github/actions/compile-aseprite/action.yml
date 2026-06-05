@@ -1,0 +1,63 @@
+name: Compile Aseprite
+description: Runs CMake configuration and Ninja compilation for Aseprite.
+
+inputs:
+  source_dir:
+    description: 'Absolute path to Aseprite source directory'
+    required: true
+  skia_dir:
+    description: 'Absolute path to extracted Skia directory'
+    required: true
+  build_dir:
+    description: 'Absolute path to build output directory'
+    required: true
+  platform:
+    description: 'Target platform: windows or linux'
+    required: true
+  build_type:
+    description: 'CMake build type (e.g. RelWithDebInfo, Release)'
+    required: false
+    default: 'RelWithDebInfo'
+
+runs:
+  using: composite
+  steps:
+    - name: Run CMake Configuration (Windows)
+      if: inputs.platform == 'windows'
+      shell: powershell
+      run: |
+        $abs_src = "${{ inputs.source_dir }}"
+        $abs_skia = "${{ inputs.skia_dir }}"
+        $abs_build = "${{ inputs.build_dir }}"
+        mkdir $abs_build -Force
+        Set-Location $abs_build
+        cmake -G Ninja `
+          -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} `
+          -DLAF_BACKEND=skia `
+          -DSKIA_DIR="$abs_skia" `
+          -DSKIA_LIBRARY_DIR="$abs_skia\out\Release-x64" `
+          -DSKIA_LIBRARY="$abs_skia\out\Release-x64\skia.lib" `
+          -DENABLE_UPDATER=OFF `
+          "$abs_src"
+
+    - name: Run CMake Configuration (Linux)
+      if: inputs.platform == 'linux'
+      shell: bash
+      env:
+        CC: clang
+        CXX: clang++
+      run: |
+        cmake -S "${{ inputs.source_dir }}" -B "${{ inputs.build_dir }}" -G Ninja \
+          -DCMAKE_BUILD_TYPE=${{ inputs.build_type }} \
+          -DCMAKE_CXX_FLAGS:STRING=-stdlib=libstdc++ \
+          -DCMAKE_EXE_LINKER_FLAGS:STRING=-stdlib=libstdc++ \
+          -DLAF_BACKEND=skia \
+          -DSKIA_DIR="${{ inputs.skia_dir }}" \
+          -DSKIA_LIBRARY_DIR="${{ inputs.skia_dir }}/out/Release-x64" \
+          -DENABLE_TESTS=OFF
+
+    - name: Compile with Ninja
+      shell: bash
+      run: |
+        cd "${{ inputs.build_dir }}"
+        ninja aseprite
