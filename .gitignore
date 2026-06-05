@@ -10,6 +10,13 @@
 *.iss
 *.log
 
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.coverage
+dist/
+
 # Windows System Files
 Thumbs.db
 desktop.ini
