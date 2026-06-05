@@ -22,27 +22,52 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          $ErrorActionPreference = 'Stop'
           $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
           $resp = (Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri https://api.github.com/repos/aseprite/aseprite/releases/latest).Content | ConvertFrom-Json
           $asset = $resp.assets | Where-Object { $_.name -like "*Source.zip" } | Select-Object -First 1
+          if (-not $asset) {
+            Write-Error "No Source.zip asset found in the latest release."
+            exit 1
+          }
+          if (-not $resp.tag_name) {
+            Write-Error "Release tag_name is empty."
+            exit 1
+          }
           echo "DOWNLOAD_URL=$($asset.browser_download_url)" >> $env:GITHUB_ENV
           echo "ASE_VER=$($resp.tag_name)" >> $env:GITHUB_ENV
 
       - name: Download & Extract Source
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Stop'
           Invoke-WebRequest -Uri ${{ env.DOWNLOAD_URL }} -OutFile "aseprite_src.zip"
+          if (-not (Test-Path "aseprite_src.zip")) {
+            Write-Error "Failed to download source archive."
+            exit 1
+          }
           7z x "aseprite_src.zip" -o"temp_ext" -y
+          if ($LASTEXITCODE -ne 0) { Write-Error "7z extraction failed."; exit 1 }
           $rootFile = Get-ChildItem -Path "temp_ext" -Filter "CMakeLists.txt" -Recurse | Select-Object -First 1
+          if (-not $rootFile) {
+            Write-Error "CMakeLists.txt not found in extracted source. Archive may be corrupt."
+            exit 1
+          }
           mkdir aseprite -Force
           Get-ChildItem -Path "$($rootFile.Directory.FullName)\*" | Move-Item -Destination "aseprite" -Force
 
       - name: Download & Extract Skia
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Stop'
           Invoke-WebRequest -Uri "https://github.com/aseprite/skia/releases/latest/download/Skia-Windows-Release-x64.zip" -OutFile "skia.zip"
+          if (-not (Test-Path "skia.zip")) {
+            Write-Error "Failed to download Skia archive."
+            exit 1
+          }
           mkdir skia -Force
           7z x "skia.zip" -o"skia" -y
+          if ($LASTEXITCODE -ne 0) { Write-Error "Skia extraction failed."; exit 1 }
 
       - name: Initialize MSVC Environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -50,6 +75,7 @@ jobs:
       - name: Run CMake Configuration
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Stop'
           $abs_src = Join-Path $env:GITHUB_WORKSPACE "aseprite"
           $abs_skia = Join-Path $env:GITHUB_WORKSPACE "skia"
           $abs_build = Join-Path $env:GITHUB_WORKSPACE "build"
@@ -63,26 +89,50 @@ jobs:
             -DSKIA_LIBRARY="$abs_skia\out\Release-x64\skia.lib" `
             -DENABLE_UPDATER=OFF `
             "$abs_src"
+          if ($LASTEXITCODE -ne 0) { Write-Error "CMake configuration failed."; exit 1 }
 
       - name: Compile with Ninja
+        shell: powershell
         run: |
-          cd build
+          $ErrorActionPreference = 'Stop'
+          Set-Location build
           ninja
+          if ($LASTEXITCODE -ne 0) { Write-Error "Ninja build failed."; exit 1 }
+          if (-not (Test-Path "bin\aseprite.exe")) {
+            Write-Error "Build completed but aseprite.exe not found in bin/."
+            exit 1
+          }
 
       - name: Collect Dependencies (DLLs)
         shell: powershell
         run: |
-          # Copy OpenSSL DLLs to the bin folder so the app can run
+          $ErrorActionPreference = 'Stop'
           $binDir = "$env:GITHUB_WORKSPACE\build\bin"
           $sslDir = "C:\Program Files\OpenSSL\bin"
-          Copy-Item "$sslDir\libcrypto-3-x64.dll" -Destination $binDir -Force
-          Copy-Item "$sslDir\libssl-3-x64.dll" -Destination $binDir -Force
+          if (-not (Test-Path $sslDir)) {
+            Write-Error "OpenSSL directory not found at $sslDir. Ensure OpenSSL is installed."
+            exit 1
+          }
+          $requiredDlls = @("libcrypto-3-x64.dll", "libssl-3-x64.dll")
+          foreach ($dll in $requiredDlls) {
+            $src = Join-Path $sslDir $dll
+            if (-not (Test-Path $src)) {
+              Write-Error "Required DLL not found: $src"
+              exit 1
+            }
+            Copy-Item $src -Destination $binDir -Force
+          }
           echo "[+] DLLs copied to $binDir"
 
       - name: Package Installer (Inno Setup)
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Stop'
           $binPath = Join-Path $env:GITHUB_WORKSPACE "build\bin"
+          if (-not (Test-Path $binPath)) {
+            Write-Error "Build output directory not found: $binPath"
+            exit 1
+          }
           $iss = @"
           [Setup]
           AppName=Aseprite
@@ -100,7 +150,17 @@ jobs:
           "@
           mkdir installer -Force
           $iss | Out-File -FilePath "aseprite.iss" -Encoding utf8
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" aseprite.iss
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            Write-Error "Inno Setup compiler not found at $iscc"
+            exit 1
+          }
+          & $iscc aseprite.iss
+          if ($LASTEXITCODE -ne 0) { Write-Error "Inno Setup packaging failed."; exit 1 }
+          if (-not (Test-Path "installer\aseprite-setup.exe")) {
+            Write-Error "Installer was not created."
+            exit 1
+          }
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
