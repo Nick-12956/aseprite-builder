@@ -18,56 +18,36 @@ jobs:
         run: choco install cmake ninja innosetup
 
       - name: Fetch Latest Release Metadata
-        shell: powershell
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
-          $resp = (Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri https://api.github.com/repos/aseprite/aseprite/releases/latest).Content | ConvertFrom-Json
-          $asset = $resp.assets | Where-Object { $_.name -like "*Source.zip" } | Select-Object -First 1
-          echo "DOWNLOAD_URL=$($asset.browser_download_url)" >> $env:GITHUB_ENV
-          echo "ASE_VER=$($resp.tag_name)" >> $env:GITHUB_ENV
+        id: metadata
+        uses: ./.github/actions/fetch-release-metadata
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download & Extract Source
         shell: powershell
         run: |
-          Invoke-WebRequest -Uri ${{ env.DOWNLOAD_URL }} -OutFile "aseprite_src.zip"
+          Invoke-WebRequest -Uri "${{ steps.metadata.outputs.download_url }}" -OutFile "aseprite_src.zip"
           7z x "aseprite_src.zip" -o"temp_ext" -y
           $rootFile = Get-ChildItem -Path "temp_ext" -Filter "CMakeLists.txt" -Recurse | Select-Object -First 1
           mkdir aseprite -Force
           Get-ChildItem -Path "$($rootFile.Directory.FullName)\*" | Move-Item -Destination "aseprite" -Force
 
-      - name: Download & Extract Skia
-        shell: powershell
-        run: |
-          Invoke-WebRequest -Uri "https://github.com/aseprite/skia/releases/latest/download/Skia-Windows-Release-x64.zip" -OutFile "skia.zip"
-          mkdir skia -Force
-          7z x "skia.zip" -o"skia" -y
+      - name: Download Skia
+        uses: ./.github/actions/download-skia
+        with:
+          platform: windows
 
       - name: Initialize MSVC Environment
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Run CMake Configuration
-        shell: powershell
-        run: |
-          $abs_src = Join-Path $env:GITHUB_WORKSPACE "aseprite"
-          $abs_skia = Join-Path $env:GITHUB_WORKSPACE "skia"
-          $abs_build = Join-Path $env:GITHUB_WORKSPACE "build"
-          mkdir $abs_build -Force
-          Set-Location $abs_build
-          cmake -G Ninja `
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo `
-            -DLAF_BACKEND=skia `
-            -DSKIA_DIR="$abs_skia" `
-            -DSKIA_LIBRARY_DIR="$abs_skia\out\Release-x64" `
-            -DSKIA_LIBRARY="$abs_skia\out\Release-x64\skia.lib" `
-            -DENABLE_UPDATER=OFF `
-            "$abs_src"
-
-      - name: Compile with Ninja
-        run: |
-          cd build
-          ninja
+      - name: Compile Aseprite
+        uses: ./.github/actions/compile-aseprite
+        with:
+          source_dir: ${{ github.workspace }}/aseprite
+          skia_dir: ${{ github.workspace }}/skia
+          build_dir: ${{ github.workspace }}/build
+          platform: windows
+          build_type: RelWithDebInfo
 
       - name: Collect Dependencies (DLLs)
         shell: powershell
@@ -81,12 +61,14 @@ jobs:
 
       - name: Package Installer (Inno Setup)
         shell: powershell
+        env:
+          ASE_VER: ${{ steps.metadata.outputs.version }}
         run: |
           $binPath = Join-Path $env:GITHUB_WORKSPACE "build\bin"
           $iss = @"
           [Setup]
           AppName=Aseprite
-          AppVersion=${{ env.ASE_VER }}
+          AppVersion=${{ steps.metadata.outputs.version }}
           DefaultDirName={autopf}\Aseprite
           DefaultGroupName=Aseprite
           OutputBaseFilename=aseprite-setup
@@ -106,8 +88,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: success()
         with:
-          tag_name: ${{ env.ASE_VER }}
-          name: Aseprite ${{ env.ASE_VER }}
+          tag_name: ${{ steps.metadata.outputs.version }}
+          name: Aseprite ${{ steps.metadata.outputs.version }}
           files: installer/*.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
